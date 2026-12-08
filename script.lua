@@ -1,5 +1,5 @@
--- language: Lua, file: auto_farm_sintonia_v11.lua, runtime: Delta Executor (Roblox)
--- Auto Farm Sintonia RP: Rota Cassino -> Banco -> Server Hop. Filtro de distância ampliado.
+-- language: Lua, file: auto_farm_sintonia_v13.lua, runtime: Delta Executor (Roblox)
+-- Auto Farm Sintonia RP: Server Hop infinito até achar vaga + Anti-Gameplay Paused.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -13,6 +13,9 @@ if not LocalPlayer then return end
 
 local GUI_NAME = "Sintonia_AutoFarm"
 local running = false
+
+-- Seu link do GitHub
+local RAW_URL = "https://raw.githubusercontent.com/gabixsstatto0/FarmDinheiroSintonia/refs/heads/main/script.lua"
 
 local COORD_BANCO   = Vector3.new(-637,  108, -2673)
 local COORD_CASSINO = Vector3.new(-1359, 130, -4026) 
@@ -91,7 +94,7 @@ local SubLbl = Instance.new("TextLabel")
 SubLbl.Size = UDim2.new(1, -120, 0, 15)
 SubLbl.Position = UDim2.new(0, 75, 0, 44)
 SubLbl.BackgroundTransparency = 1
-SubLbl.Text = "Auto Farm Sintonia (v11)"
+SubLbl.Text = "Auto Farm Sintonia (v13)"
 SubLbl.TextColor3 = Color3.fromRGB(150, 150, 150)
 SubLbl.Font = Enum.Font.Gotham
 SubLbl.TextSize = 11
@@ -181,8 +184,26 @@ local function updateStatus(text, color)
 end
 
 -- ============================================================
--- LÓGICA DO FARM
+-- LÓGICA DO FARM E ANTI-PAUSE
 -- ============================================================
+
+local function isPaused()
+    local coreGui = game:GetService("CoreGui")
+    local promptGui = coreGui:FindFirstChild("RobloxPromptGui")
+    if promptGui then
+        local overlay = promptGui:FindFirstChild("promptOverlay")
+        if overlay then return overlay.Enabled end
+    end
+    return false
+end
+
+local function waitForUnpause()
+    local timeout = tick() + 10
+    while isPaused() and tick() < timeout do
+        task.wait(0.1)
+    end
+    task.wait(0.5) -- Buffer para o personagem carregar
+end
 
 local function getSafeCFrame(targetPos)
     local params = RaycastParams.new()
@@ -239,7 +260,6 @@ local function sitAndMove(targetPos, useTween)
     return true
 end
 
--- Filtro de distância ampliado (500 studs) para pegar o banco inteiro
 local function getMoneyPrompts()
     local prompts = {}
     local char = LocalPlayer.Character
@@ -252,7 +272,6 @@ local function getMoneyPrompts()
         if obj:IsA("ProximityPrompt") and obj.ObjectText:lower():find("dinheiro") then
             if obj.Enabled and obj.Parent and obj.Parent:IsA("BasePart") then
                 local dist = (obj.Parent.Position - playerPos).Magnitude
-                -- 500 studs é o suficiente para cobrir o banco todo sem pegar do cassino
                 if dist < 500 then
                     table.insert(prompts, obj)
                 end
@@ -268,12 +287,15 @@ local function processLocation(locationName, startPos)
     local moved = sitAndMove(startPos, false)
     if not moved then return false end
 
+    -- ESPERA O GAMEPLAY PAUSED SUMIR
+    updateStatus("Aguardando carregar...", Color3.fromRGB(255, 200, 50))
+    waitForUnpause()
+
     updateStatus("Checando dinheiro...", Color3.fromRGB(255, 200, 50))
     
     local startTime = tick()
     local prompts = {}
     
-    -- Checagem rápida de 2s
     while tick() - startTime < 2 do
         prompts = getMoneyPrompts()
         if #prompts > 0 then break end
@@ -300,6 +322,9 @@ local function processLocation(locationName, startPos)
             local movedToPrompt = sitAndMove(prompt.Parent.Position, true)
             if not movedToPrompt then return false end
             
+            -- Garante que não está pausado antes de clicar
+            waitForUnpause()
+
             if fireproximityprompt then
                 pcall(function() fireproximityprompt(prompt) end)
             else
@@ -332,40 +357,49 @@ local function processLocation(locationName, startPos)
     return true
 end
 
--- SERVER HOP DEFINITIVO (Pega o mais cheio e não volta pro mesmo)
+-- SERVER HOP INFINITO (Tenta até conseguir)
 local function serverHop()
-    updateStatus("Buscando servidor cheio...", Color3.fromRGB(255, 100, 100))
+    updateStatus("Buscando servidor...", Color3.fromRGB(255, 100, 100))
     
-    local success, result = pcall(function()
-        local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&limit=100"
-        local response = game:HttpGet(url)
-        local data = HttpService:JSONDecode(response)
-        
-        local bestServer = nil
-        local maxPlaying = -1
+    if queue_on_teleport then
+        pcall(function()
+            queue_on_teleport('loadstring(game:HttpGet("' .. RAW_URL .. '", true))()')
+        end)
+    end
 
-        for _, server in ipairs(data.data) do
-            -- Ignora o servidor atual e vazios
-            if server.id ~= game.JobId and server.playing > 0 and server.playing < server.maxPlayers then
-                if server.playing > maxPlaying then
-                    maxPlaying = server.playing
-                    bestServer = server.id
+    local success = false
+    while not success do
+        local fetchSuccess, data = pcall(function()
+            local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Desc&limit=100"
+            return HttpService:JSONDecode(game:HttpGet(url))
+        end)
+
+        if fetchSuccess and data and data.data then
+            for _, srv in ipairs(data.data) do
+                -- Só tenta server com vaga e que não seja o atual
+                if srv.id ~= game.JobId and srv.playing < srv.maxPlayers and srv.playing > 5 then
+                    updateStatus("Tentando server (" .. srv.playing .. " players)", Color3.fromRGB(255, 200, 50))
+                    
+                    local tpSuccess = pcall(function()
+                        TeleportService:TeleportToPlaceInstance(game.PlaceId, srv.id, LocalPlayer)
+                    end)
+                    
+                    if tpSuccess then
+                        success = true
+                        break
+                    else
+                        -- Se o tp falhar (server encheu no meio do caminho), continua o loop
+                        updateStatus("Cheio. Tentando outro...", Color3.fromRGB(255, 100, 100))
+                        task.wait(0.5)
+                    end
                 end
             end
         end
-        return bestServer
-    end)
-
-    if success and result then
-        updateStatus("Indo pro server ("..maxPlaying.." players)...", Color3.fromRGB(255, 100, 100))
-        task.wait(1)
-        pcall(function()
-            TeleportService:TeleportToPlaceInstance(game.PlaceId, result, LocalPlayer)
-        end)
-    else
-        updateStatus("Trocando de server (Fallback)...", Color3.fromRGB(255, 100, 100))
-        task.wait(1)
-        TeleportService:Teleport(game.PlaceId, LocalPlayer)
+        
+        if not success then
+            updateStatus("Servidores cheios. Tentando de novo...", Color3.fromRGB(255, 100, 100))
+            task.wait(2)
+        end
     end
 end
 
@@ -376,19 +410,16 @@ local function startFarm()
 
     task.spawn(function()
         while running do
-            -- 1. Cassino
             local cassinoSuccess = processLocation("Cassino", COORD_CASSINO)
             if not running then break end
             
-            -- 2. Banco
             local bancoSuccess = processLocation("Banco", COORD_BANCO)
             if not running then break end
             
-            -- 3. Server Hop
-            updateStatus("Farm finalizado! Trocando de servidor...", Color3.fromRGB(60, 220, 130))
+            updateStatus("Farm finalizado! Trocando...", Color3.fromRGB(60, 220, 130))
             task.wait(2)
             serverHop()
-            break -- Para o loop, pois vai teleportar
+            break 
         end
     end)
 end
