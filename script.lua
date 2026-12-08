@@ -1,5 +1,5 @@
--- language: Lua, file: auto_farm_sintonia_v13.lua, runtime: Delta Executor (Roblox)
--- Auto Farm Sintonia RP: Server Hop infinito até achar vaga + Anti-Gameplay Paused.
+-- language: Lua, file: auto_farm_sintonia_v15.lua, runtime: Delta Executor (Roblox)
+-- Auto Farm Sintonia RP: Removido o aborto por players próximos + Server Hop infinito.
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -14,7 +14,6 @@ if not LocalPlayer then return end
 local GUI_NAME = "Sintonia_AutoFarm"
 local running = false
 
--- Seu link do GitHub
 local RAW_URL = "https://raw.githubusercontent.com/gabixsstatto0/FarmDinheiroSintonia/refs/heads/main/script.lua"
 
 local COORD_BANCO   = Vector3.new(-637,  108, -2673)
@@ -94,7 +93,7 @@ local SubLbl = Instance.new("TextLabel")
 SubLbl.Size = UDim2.new(1, -120, 0, 15)
 SubLbl.Position = UDim2.new(0, 75, 0, 44)
 SubLbl.BackgroundTransparency = 1
-SubLbl.Text = "Auto Farm Sintonia (v13)"
+SubLbl.Text = "Auto Farm Sintonia (v15)"
 SubLbl.TextColor3 = Color3.fromRGB(150, 150, 150)
 SubLbl.Font = Enum.Font.Gotham
 SubLbl.TextSize = 11
@@ -184,26 +183,8 @@ local function updateStatus(text, color)
 end
 
 -- ============================================================
--- LÓGICA DO FARM E ANTI-PAUSE
+-- LÓGICA DO FARM
 -- ============================================================
-
-local function isPaused()
-    local coreGui = game:GetService("CoreGui")
-    local promptGui = coreGui:FindFirstChild("RobloxPromptGui")
-    if promptGui then
-        local overlay = promptGui:FindFirstChild("promptOverlay")
-        if overlay then return overlay.Enabled end
-    end
-    return false
-end
-
-local function waitForUnpause()
-    local timeout = tick() + 10
-    while isPaused() and tick() < timeout do
-        task.wait(0.1)
-    end
-    task.wait(0.5) -- Buffer para o personagem carregar
-end
 
 local function getSafeCFrame(targetPos)
     local params = RaycastParams.new()
@@ -287,9 +268,8 @@ local function processLocation(locationName, startPos)
     local moved = sitAndMove(startPos, false)
     if not moved then return false end
 
-    -- ESPERA O GAMEPLAY PAUSED SUMIR
-    updateStatus("Aguardando carregar...", Color3.fromRGB(255, 200, 50))
-    waitForUnpause()
+    updateStatus("Aguardando 2s...", Color3.fromRGB(255, 200, 50))
+    task.wait(2)
 
     updateStatus("Checando dinheiro...", Color3.fromRGB(255, 200, 50))
     
@@ -322,9 +302,6 @@ local function processLocation(locationName, startPos)
             local movedToPrompt = sitAndMove(prompt.Parent.Position, true)
             if not movedToPrompt then return false end
             
-            -- Garante que não está pausado antes de clicar
-            waitForUnpause()
-
             if fireproximityprompt then
                 pcall(function() fireproximityprompt(prompt) end)
             else
@@ -376,7 +353,6 @@ local function serverHop()
 
         if fetchSuccess and data and data.data then
             for _, srv in ipairs(data.data) do
-                -- Só tenta server com vaga e que não seja o atual
                 if srv.id ~= game.JobId and srv.playing < srv.maxPlayers and srv.playing > 5 then
                     updateStatus("Tentando server (" .. srv.playing .. " players)", Color3.fromRGB(255, 200, 50))
                     
@@ -388,7 +364,6 @@ local function serverHop()
                         success = true
                         break
                     else
-                        -- Se o tp falhar (server encheu no meio do caminho), continua o loop
                         updateStatus("Cheio. Tentando outro...", Color3.fromRGB(255, 100, 100))
                         task.wait(0.5)
                     end
